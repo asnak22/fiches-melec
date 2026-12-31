@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Fiches bac pro MELEC",
+  "short_name": "MELEC",
+  "description": "18 fiches de révision pour le bac pro MELEC, utilisables sans Internet.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1557c0",
+  "theme_color": "#1557c0",
+  "icons": [
+    { "src": "icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
