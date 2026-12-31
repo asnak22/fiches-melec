@@ -1,5 +1,5 @@
 // Schémas (SVG) et petits simulateurs. FIG[id] = { html, go } : go() branche les réglages une fois la fiche affichée.
-const tx = s => String(s).replace(/'/g, "’").replace(/ ([:;?!»%])/g, "\u00a0$1").replace(/« /g, "«\u00a0").replace(/(\d) (?=\d{3}(?!\d))/g, "$1\u00a0").replace(/(\d) °C/g, "$1\u00a0°C").replace(/(\d) (?=(V|A|mA|kA|kV|W|kW|kWh|kVA|mm²|mm|cm|m|m²|Ω|MΩ|lx|K|h|ms|s|In|Hz)(?![\wà-ÿ]))/g, "$1\u00a0");
+const tx = s => String(s).replace(/'/g, "’").replace(/ ([:;?!»%])/g, "\u00a0$1").replace(/« /g, "«\u00a0").replace(/(\d) (?=\d{3}(?!\d))/g, "$1\u00a0").replace(/(S7|\b[04])-(?=\d)/g, "$1-\u2060").replace(/(\d) °C/g, "$1\u00a0°C").replace(/(\d) (?=(V|A|mA|kA|kV|W|kW|kWh|kVA|mm²|mm|cm|m|m²|Ω|MΩ|lx|K|h|ms|s|In|Hz)(?![\wà-ÿ]))/g, "$1\u00a0");
 const T = (x, y, s, c = "", a = "middle") => `<text x="${x}" y="${y}" text-anchor="${a}" class="${c}">${tx(s)}</text>`;
 const P = (d, c = "") => `<path class="wi ${c}" d="${d}"/>`;
 const B = (x, y, w, h, c = "") => `<rect class="box ${c}" x="${x}" y="${y}" width="${w}" height="${h}" rx="5"/>`;
@@ -232,3 +232,169 @@ const SCENE = (() => {
  + D("M1136 398V250L1184 214V250L1232 214V250H1240V398Z", "light-dark(#8fa3bf,#3a4d74)") + R(1150, 268, 90, 130, "light-dark(#eef3fa,#223458)") + R(1168, 350, 64, 34, "var(--ne)", 'rx="6"') + L("M1180 350V384M1192 350V384M1204 350V384", "#cfe2ff", 2) + R(1154, 362, 16, 8, "var(--steel)") + R(1164, 384, 72, 8, "#10203f") + R(1184, 338, 24, 12, "#10203f", 'rx="2"') + R(1160, 280, 44, 34, "#10203f", 'rx="3"') + L("M1167 304V292H1178V304H1189V290H1197", "#4fc97c", 2.5)
  + lab("reseau", 398, 70, "Réseau", 398, 206) + lab("solaire", 640, 82, "Solaire et recharge", 736, 172) + lab("eclairage", 812, 44, "Éclairage", 752, 236) + lab("confort", 1000, 104, "Chauffage", 880, 272) + lab("domotique", 1010, 238, "Domotique", 892, 330) + lab("logement", 596, 254, "Tableau", 716, 336) + lab("automatismes", 1150, 60, "Automate", 1182, 284) + lab("moteurs", 1160, 456, "Moteur", 1200, 370) + lab("personnes", 905, 470, "Terre et différentiel", 736, 462) + lab("materiel", 480, 470, "Protections", 712, 372).replace("M480 470L712 372", "M480 470L664 420L712 372") + `</svg>`;
 })();
+
+// ---------------------------------------------------------------------------
+// Équations logiques : lire « K1 = /S1 . (S2 + K1) », calculer, dessiner les contacts, les blocs et la table de vérité
+const LOG = (() => {
+ const lire = s => {
+  const p = s.toUpperCase().replace(/\bET\b/g, "·").replace(/\bOU\b/g, "+").replace(/\bNON\b/g, "/").split("=");
+  if (p.length !== 2) throw "Il faut un seul signe = : la sortie à gauche, la formule à droite.";
+  const out = p[0].trim(), j = p[1].match(/[A-ZÀ-Ý_][A-ZÀ-Ý0-9_]*|\S/g) || [], vars = []; let i = 0;
+  if (!/^[A-ZÀ-Ý_][A-ZÀ-Ý0-9_]*$/.test(out)) throw "À gauche du signe =, écris une seule sortie, par exemple K1.";
+  const nom = t => t && /^[A-ZÀ-Ý_]/.test(t), et = t => t && "·.*&×•".includes(t), non = t => t && "/!¬".includes(t);
+  const atome = () => {
+   const t = j[i++];
+   if (t === undefined) throw "Il manque quelque chose à la fin de l'équation.";
+   if (non(t)) return { k: "n", a: atome() };
+   let a;
+   if (t === "(") { a = ou(); if (j[i++] !== ")") throw "Il manque une parenthèse fermante."; }
+   else if (t === "0" || t === "1") a = { k: "c", v: +t };
+   else if (nom(t)) { if (!vars.includes(t)) vars.push(t); a = { k: "v", n: t }; }
+   else throw `Je ne comprends pas « ${t} » à cet endroit.`;
+   while (j[i] && "'’".includes(j[i])) { i++; a = { k: "n", a }; }
+   return a;
+  };
+  const suite = (f, ok, k) => { const l = [f()]; while (ok()) l.push(f()); return l.length > 1 ? { k, l } : l[0]; };
+  const fet = () => suite(atome, () => et(j[i]) ? ++i : nom(j[i]) || non(j[i]) || j[i] === "(", "&");
+  const ou = () => suite(fet, () => j[i] === "+" && ++i, "+");
+  const a = ou();
+  if (i < j.length) throw j[i] === ")" ? "Il y a une parenthèse fermante en trop." : `Je ne comprends pas « ${j[i]} » à cet endroit.`;
+  if (vars.length > 4) throw "Quatre variables maximum, sinon la table devient trop longue.";
+  return { out, a, vars };
+ };
+ const ev = (a, e) => a.k === "v" ? e[a.n] : a.k === "c" ? a.v : a.k === "n" ? 1 - ev(a.a, e) : a.k === "&" ? +a.l.every(x => ev(x, e)) : +a.l.some(x => ev(x, e));
+ // Écriture avec la barre au-dessus, puis en mots
+ const joli = (a, p = 0) => a.k === "v" ? a.n : a.k === "c" ? a.v : a.k === "n" ? `<span class="barre">${joli(a.a)}</span>` : a.k === "&" ? a.l.map(x => joli(x, 1)).join(" · ") : (p ? "(" : "") + a.l.map(x => joli(x)).join(" + ") + (p ? ")" : "");
+ // Le NON descend jusqu'aux contacts (règle de De Morgan) : un contact est NO ou NC
+ const nc = (a, n = 0) => a.k === "n" ? nc(a.a, !n) : a.k === "v" ? { ...a, neg: !!n } : a.k === "c" ? { k: "c", v: n ? 1 - a.v : a.v } : { k: n ? (a.k === "&" ? "+" : "&") : a.k, l: a.l.map(x => nc(x, n)) };
+ const mots = (a, p = 0) => a.k === "v" ? `${a.n}\u00a0=\u00a0${a.neg ? 0 : 1}` : a.k === "c" ? (a.v ? "toujours" : "jamais") : a.k === "&" ? a.l.map(x => mots(x, 1)).join(" ET ") : (p ? "(" : "") + a.l.map(x => mots(x)).join(p ? " OU " : ", OU ") + (p ? ")" : "");
+ const fil = (d, on) => P(d, on ? "we" : "");
+ // Schéma à contacts (CONT)
+ const W = 88, H = 66;
+ const dim = a => a.k === "&" ? a.l.map(dim).reduce((s, d) => [s[0] + d[0], Math.max(s[1], d[1])], [0, 0]) : a.k === "+" ? a.l.map(dim).reduce((s, d) => [Math.max(s[0], d[0] + 36), s[1] + d[1]], [0, 0]) : [W, H];
+ const des = (a, x, y, w, on, e) => {
+  if (a.k === "&") { let s = "", o = on; a.l.forEach((c, i) => { const l = i === a.l.length - 1 ? x + w - (x + a.l.slice(0, i).reduce((t, d) => t + dim(d)[0], 0)) : dim(c)[0], r = des(c, x + a.l.slice(0, i).reduce((t, d) => t + dim(d)[0], 0), y, l, o, e); s += r[0]; o = r[1]; }); return [s, o]; }
+  if (a.k === "+") {
+   let s = "", o = 0, yy = y; const ys = [];
+   a.l.forEach(c => { const r = des(c, x + 18, yy, w - 36, on, e); s += r[0]; o = o || r[1]; ys.push(yy); yy += dim(c)[1]; });
+   const b = ys[ys.length - 1]; return [fil(`M${x} ${y}H${x + 18}V${b}`, on) + fil(`M${x + w - 18} ${b}V${y}H${x + w}`, o) + s, o];
+  }
+  const v = a.k === "c" ? a.v : a.neg ? 1 - e[a.n] : e[a.n], m = x + w / 2, o = on && v ? 1 : 0;
+  if (a.k === "c") return [fil(a.v ? `M${x} ${y}H${x + w}` : `M${x} ${y}H${m - 14}M${m + 14} ${y}H${x + w}`, o) + T(m, y - 14, a.v ? "1" : "0", "b"), o];
+  return [fil(`M${x} ${y}H${m - 9}`, on) + fil(`M${m + 9} ${y}H${x + w}`, o) + P(`M${m - 9} ${y - 13}V${y + 13}M${m + 9} ${y - 13}V${y + 13}` + (a.neg ? `M${m - 13} ${y + 15}L${m + 13} ${y - 15}` : ""), v ? "we" : "") + T(m, y - 22, a.n, "b"), o];
+ };
+ const contacts = (q, e) => {
+  const a = nc(q.a), [w, h] = dim(a), r = des(a, 24, 44, w, 1, e), X = 24 + w, on = r[1], hh = h + 22;
+  return svg(X + 96, hh, "Schéma à contacts de " + q.out, P(`M24 14V${hh - 8}M${X + 82} 14V${hh - 8}`) + r[0] + fil(`M${X} 44H${X + 24}M${X + 56} 44H${X + 82}`, on) + `<circle class="wi ${on ? "we" : ""}" cx="${X + 40}" cy="44" r="16"${on ? ' style="fill:var(--ye)"' : ""}/>` + T(X + 40, 20, q.out, "b")).replace("<svg ", `<svg style="--w:${X + 96}px;max-width:${Math.round((X + 96) * 1.15)}px" `);
+ };
+ // Schéma à blocs (LOG), comme dans le LOGO!
+ const dl = a => a.k === "n" ? dl(a.a) : a.l ? (() => { const d = a.l.map(dl); return [Math.max(...d.map(x => x[0])) + 92, Math.max(56, d.reduce((s, x) => s + x[1], 0))]; })() : [52, 38];
+ const bl = (a, x, y, w, h, e) => { // renvoie le dessin et la hauteur du fil de sortie, posé en x + w
+  if (a.k === "n") return bl(a.a, x, y, w, h, e);
+  const m = y + h / 2, v = ev(a, e);
+  if (!a.l) return [T(x + w - 14, m + 5, a.k === "c" ? a.v : a.n, "b", "end") + fil(`M${x + w - 10} ${m}H${x + w}`, v), m];
+  const ds = a.l.map(dl), th = ds.reduce((s, d) => s + d[1], 0), bx = x + w - 58, cw = w - 92; let yy = y + (h - th) / 2, s = "";
+  const bh = Math.max(46, a.l.length * 22 + 6);
+  a.l.forEach((c, i) => { const r = bl(c, x, yy, cw, ds[i][1], e), iy = m - bh / 2 + bh * (i + .5) / a.l.length, n = c.k === "n", mx = x + cw + 16; const cv = ev(n ? c.a : c, e); s += r[0] + fil(`M${x + cw} ${r[1]}H${mx}V${iy}H${bx - (n ? 11 : 0)}`, cv) + (n ? `<circle class="box" cx="${bx - 5.5}" cy="${iy}" r="5.5"/>` : ""); yy += ds[i][1]; });
+  return [s + B(bx, m - bh / 2, 44, bh, v ? "" : "tin") + T(bx + 22, m + 6, a.k === "&" ? "&amp;" : "≥1", "b") + fil(`M${bx + 44} ${m}H${x + w}`, v), m];
+ };
+ const blocs = (q, e) => {
+  const inv = q.a.k === "n", a = inv ? q.a.a : q.a, [w, h] = dl(a), r = bl(a, 8, 8, w, h, e), v = ev(q.a, e), X = 8 + w, m = r[1], u = inv ? 78 : 8;
+  return svg(X + u + 66, h + 16, "Schéma à blocs de " + q.out, r[0] + (inv ? fil(`M${X} ${m}H${X + 12}`, ev(a, e)) + B(X + 12, m - 23, 44, 46, "tin") + T(X + 34, m + 6, "1", "b") + `<circle class="box" cx="${X + 61.5}" cy="${m}" r="5.5"/>` + fil(`M${X + 67} ${m}H${X + u}`, v) : fil(`M${X} ${m}H${X + u}`, v)) + `<rect class="box" x="${X + u}" y="${m - 17}" width="54" height="34" rx="5"${v ? ' style="fill:var(--ye)"' : ""}/><text x="${X + u + 27}" y="${m + 6}" text-anchor="middle" class="b"${v ? ' style="fill:#10203f"' : ""}>${q.out}</text>`).replace("<svg ", `<svg style="--w:${X + u + 66}px;max-width:${Math.round((X + u + 66) * 1.15)}px" `);
+ };
+ const table = (q, e) => {
+  const n = q.vars.length, L = [...Array(1 << n)].map((_, i) => q.vars.map((_, b) => i >> (n - 1 - b) & 1));
+  return `<table class="vt"><thead><tr>${q.vars.map(v => `<th>${v}${v === q.out ? " avant" : ""}</th>`).join("")}<th>${q.out}</th></tr></thead><tbody>${L.map(l => { const x = Object.fromEntries(q.vars.map((v, i) => [v, l[i]])), r = ev(q.a, x), ici = q.vars.every(v => x[v] === e[v]); return `<tr${ici ? ' class="ici" aria-current="true"' : ""}>${l.map(c => `<td>${c}</td>`).join("")}<td class="${r ? "y" : "x"}">${r}</td></tr>`; }).join("")}</tbody></table>`;
+ };
+ const zero = q => Object.fromEntries([...q.vars, q.out].map(v => [v, 0]));
+ return { lire, ev, joli, nc, mots, contacts, blocs, table, zero };
+})();
+
+FIG.logique = {
+ html: (() => {
+  const ex = [["ET", "K1 = S1 · S2"], ["OU", "K1 = S1 + S2"], ["NON", "K1 = /S1"], ["NAND", "K1 = /(S1 · S2)"], ["NOR", "K1 = /(S1 + S2)"], ["OU exclusif", "K1 = S1 · /S2 + /S1 · S2"], ["Auto-maintien", "K1 = /S1 · (S2 + K1)"], ["Verrouillage", "K1 = S1 · /K2"], ["Mélange", "K1 = S1 · (S2 + S3)"]];
+  const carte = (t, e, d) => { const q = LOG.lire(e); return `<div>${LOG.contacts(q, LOG.zero(q))}<b class="eqp">${t} : ${q.out} = ${LOG.joli(q.a)}</b><br>${tx(d)}</div>`; };
+  return fig(`<div class="puces" id="lex">${ex.map(([n, e]) => `<button type="button" data-e="${e}">${n}</button>`).join("")}</div>
+   <label class="champ" for="leq"><span>${tx("Ou écris ton équation :")}</span><input id="leq" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done"></label>
+   <p id="ler" class="ko" role="status"></p><p class="eq" id="ljo"></p><p id="lmo"></p>
+   <div class="puces" id="lin"></div>
+   <div class="duo top"><div><h3>${tx("En contacts (CONT)")}</h3><div class="simu" id="lco"></div><h3>${tx("En blocs (LOG), comme sur le LOGO!")}</h3><div class="simu" id="lbl"></div></div><div><h3>Table de vérité</h3><div id="lta"></div></div></div>`,
+   "Touche S1 ou S2 pour les passer à 1. Le vert montre où ça passe, la bobine jaune est alimentée. Pour écrire : le point ou · pour ET, + pour OU, / pour NON.")
+  + fig(`<div class="duo tri">${carte("ET", "K1 = S1 · S2", "En série : il faut les deux.")}${carte("OU", "K1 = S1 + S2", "En parallèle : un seul suffit.")}${carte("NON", "K1 = /S1", "Contact NC : ça marche si on n'appuie pas.")}${carte("NAND", "K1 = /(S1 · S2)", "Tout, sauf les deux à la fois.")}${carte("NOR", "K1 = /(S1 + S2)", "Seulement si personne n'appuie.")}${carte("OU exclusif", "K1 = S1 · /S2 + /S1 · S2", "L'un ou l'autre, pas les deux.")}</div>`, "Les six fonctions à connaître, dessinées en contacts. La barre au-dessus veut dire NON.")
+  + fig(steps([["Donne les noms", "Entrées : S1 arrêt, S2 marche. Sortie : KM1, le contacteur."], ["Dis la phrase", "KM1 marche si on n'appuie PAS sur S1, ET si on appuie sur S2 OU si KM1 marche déjà."], ["Traduis les mots", "PAS devient /, ET devient ·, OU devient +. Ça donne : KM1 = /S1 · (S2 + KM1)."], ["Vérifie", "Fais la table de vérité : regarde surtout le cas où l'on appuie sur les deux."]]), "Passer d'une phrase à une équation. Ici, si on appuie sur S1 et S2 ensemble, l'arrêt gagne : c'est ce que l'on veut.");
+ })(),
+ go() {
+  let q, e; const eq = el("leq");
+  const montre = () => {
+   if (q.vars.includes(q.out)) { let i = 0, v = LOG.ev(q.a, e); while (v !== e[q.out] && i++ < 4) { e[q.out] = v; v = LOG.ev(q.a, e); } } else e[q.out] = LOG.ev(q.a, e);
+   el("lin").innerHTML = q.vars.filter(v => v !== q.out).map(v => `<button type="button" data-v="${v}" aria-pressed="${!!e[v]}">${v} = ${e[v]}</button>`).join("") + `<span class="sortie${e[q.out] ? " on" : ""}">${q.out} = ${e[q.out]}</span>`;
+   el("lco").innerHTML = LOG.contacts(q, e); el("lbl").innerHTML = LOG.blocs(q, e); el("lta").innerHTML = LOG.table(q, e);
+  };
+  const prend = s => {
+   try { const n = LOG.lire(s); q = n; e = LOG.zero(q); el("ler").textContent = ""; el("ljo").innerHTML = `${q.out} = ${LOG.joli(q.a)}`; el("lmo").innerHTML = tx(`${q.out} vaut 1 si ${LOG.mots(LOG.nc(q.a))}.`); mem.leq = s; save(); montre(); }
+   catch (x) { if (typeof x !== "string") throw x; el("ler").innerHTML = tx(x); }
+   el("lex").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.e === s));
+  };
+  el("lex").onclick = x => { const b = x.target.closest("button"); if (b) { eq.value = b.dataset.e; prend(b.dataset.e); } };
+  el("lin").onclick = x => { const b = x.target.closest("button"); if (b) { const v = b.dataset.v; e[v] = 1 - e[v]; montre(); el("lin").querySelector(`[data-v="${v}"]`).focus({ preventScroll: true }); } };
+  eq.oninput = () => prend(eq.value); eq.onkeydown = x => { if (x.key === "Enter") eq.blur(); };
+  eq.value = mem.leq || "K1 = S1 · S2"; prend(eq.value); if (!q) { eq.value = "K1 = S1 · S2"; prend(eq.value); }
+ }
+};
+
+FIG.api = {
+ html: (() => {
+  const t = (x, y, s, c = "s", a = "middle") => T(x, y, s, c, a), borne = (x, y, s, c = "") => `<circle class="box" cx="${x}" cy="${y}" r="7"/>` + T(x, y + (c || 25), s, "bo");
+  // Capteur 3 fils : + à gauche, - à droite, signal en bas
+  const cap = (x, n, d, hp, hm) => B(x - 12, 84, 64, 42, "tin") + T(x + 20, 102, n, "b") + T(x + 20, 119, d, "bo") + P(`M${x} 84V${hp}`, "wp") + P(`M${x + 40} 84V${hm}`, "wn") + P(`M${x} 126V163`);
+  const rails = (x1, x2, y, ym, p, m) => P(`M${x1} ${y}H${x2}`, "wp") + P(`M${x1} ${ym}H${x2}`, "wn") + T(x1 - 8, y + 5, p, "b", "end") + T(x1 - 8, ym + 5, m, "b", "end");
+  const bp = (n, x, s) => at(n, x, 74) + P(`M${x} 48V76M${x} 132V163`) + (n === "nc" ? T(x - 10, 98, s, "b", "end") : T(x + 9, 98, s, "b", "start"));
+  const logo = rails(110, 690, 48, 22, "L+ 24 V", "M 0 V") + `<rect class="box" x="130" y="160" width="560" height="130" rx="8"/>` + P("M160 48V163", "wp") + P("M212 22V163", "wn")
+   + bp("nc", 264, "S1") + bp("no", 316, "S2") + cap(368, "B1", "PNP", 48, 22) + cap(576, "B2", "0-10 V", 48, 22)
+   + ["L+", "M", "I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8"].map((n, i) => borne(160 + i * 52, 170, n)).join("") + T(410, 232, "LOGO! 12/24RCE", "b")
+   + [0, 1, 2, 3].map(i => { const x = 190 + i * 132; return P(`M${x} 273V262H${x + 12}L${x + 32} 252M${x + 36} 262H${x + 50}V273`) + `<circle class="box" cx="${x}" cy="280" r="7"/><circle class="box" cx="${x + 50}" cy="280" r="7"/>` + T(x + 25, 285, "Q" + (i + 1), "b"); }).join("")
+   + P("M110 330H690", "wp") + P("M110 440H690", "wn") + T(102, 335, "L", "b", "end") + T(102, 445, "N", "b", "end") + P("M190 287V330M322 287V330", "wp") + P("M240 287V354M372 287V354") + at("bobine", 240, 352) + at("lampe", 372, 352) + P("M240 408V440M372 408V440", "wn") + T(266, 387, "KM1", "b", "start") + T(396, 387, "H1", "b", "start") + t(600, 375, "Q3 et Q4 : libres") + t(600, 395, "chaque sortie est un contact");
+  const s7 = rails(110, 730, 48, 22, "24 V", "0 V") + `<rect class="box" x="120" y="160" width="620" height="130" rx="8"/>` + P("M148 48V163", "wp") + P("M196 22V163M316 22V163", "wn") + P("M244 163V146M232 146H256M236 141H252M240 136H248", "we")
+   + bp("nc", 364, "S1") + bp("no", 412, "S2") + cap(460, "B1", "PNP", 48, 22) + cap(652, "B2", "0-10 V", 48, 22) + P("M604 163V22", "wn")
+   + [["L+", 148], ["M", 196], ["Terre", 244], ["1M", 316], ["I0.0", 364], ["I0.1", 412], ["I0.2", 460], ["2M", 604], ["AI0", 652], ["AI1", 700]].map(([n, x]) => borne(x, 170, n)).join("") + T(532, 175, "… I1.5", "s") + T(430, 236, "S7-1200, CPU 1214C DC/DC/DC", "b")
+   + [["3L+", 160], ["3M", 210], ["Q0.0", 290], ["Q0.1", 380], ["Q0.2", 470]].map(([n, x]) => borne(x, 280, n, -15)).join("") + T(545, 285, "… Q1.1", "s") + B(650, 252, 70, 34, "tin") + T(685, 274, "RJ45", "bo")
+   + P("M110 330H730", "wp") + P("M110 440H730", "wn") + T(102, 335, "24 V", "b", "end") + T(102, 445, "0 V", "b", "end") + P("M160 287V330", "wp") + P("M210 287V440M290 408V440M380 408V440", "wn") + P("M290 287V354M380 287V354") + at("bobine", 290, 352) + at("lampe", 380, 352) + T(316, 387, "KA1", "b", "start") + T(404, 387, "H1", "b", "start") + t(590, 375, "KA1 est un petit relais 24 V :") + t(590, 395, "son contact commande KM1");
+  const l = a => `<tbody>${a.map(r => `<tr>${r.map((c, i) => `<td>${i ? tx(c) : `<b class="mou">${tx(c)}</b>`}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  return fig(`<table><thead><tr><th></th><th>LOGO! 8 (12/24RCE)</th><th>S7-1200 (1214C)</th></tr></thead>${l([["Pour quoi ?", "Petit automatisme : éclairage, pompe, portail", "Machine, ligne, bâtiment entier"], ["Entrées TOR", "8, jusqu'à 24 avec des modules", "14, plus avec 8 modules maximum"], ["Sorties", "4 relais, 10 A maximum chacun", "10 transistors, 0,5 A chacune"], ["Analogique", "4 entrées 0-10 V : I1, I2, I7, I8", "2 entrées 0-10 V : AI0, AI1"], ["Langages", "LOG et CONT", "CONT, LOG et SCL"], ["Logiciel", "LOGO!Soft Comfort, ou les touches de l'appareil", "TIA Portal"]])}</table>`, "TOR veut dire tout ou rien : 0 ou 1. Ces valeurs sont celles des deux modèles les plus courants au lycée : lis toujours la référence écrite sur le tien.")
+   + fig(steps([["Couper", "Coupe, consigne et vérifie l'absence de tension."], ["Clipser", "Sur le rail DIN de 35 mm. Laisse 25 mm d'air au-dessus et en dessous du S7-1200."], ["Alimenter", "24 V continu sur L+ et M. Terre obligatoire sur le S7-1200, pas sur le LOGO!, qui est à double isolation."], ["Entrées et sorties", "D'abord les boutons et capteurs, puis les relais et voyants."], ["Réseau", "Câble Ethernet entre l'automate et le PC."], ["Tester", "Remets sous tension, puis teste chaque entrée une par une avant de lancer le programme."]]), "L'ordre pour installer un automate dans un coffret.")
+   + fig(`<h3 style="margin-top:0">Câbler le LOGO!</h3>` + wide(svg(720, 460, "Câblage d'un LOGO! 12/24RCE : alimentation et capteurs en haut, sorties relais en bas", logo)) + `<span class="hint">Glisse le schéma vers la gauche pour voir la suite.</span>`, "En haut, tout est en 24 V. En bas, chaque sortie est un simple contact : il coupe la phase du contacteur KM1 ou du voyant H1. Le LOGO! ne fournit pas la tension, il l'ouvre et la ferme. La ligne L vient d'un disjoncteur.")
+   + fig(h3("Câbler le S7-1200").replace("<h3>", '<h3 style="margin-top:0">') + wide(svg(760, 460, "Câblage d'un S7-1200 CPU 1214C DC/DC/DC : alimentation et capteurs en haut, sorties 24 volts en bas", s7)) + `<span class="hint">Glisse le schéma vers la gauche pour voir la suite.</span>`, "Deux bornes à ne pas oublier : 1M au 0 V pour que les entrées marchent, et 3L+ avec 3M pour alimenter les sorties. Schéma de principe : la place des bornes est gravée sur l'appareil.")
+   + fig(`<h3 style="margin-top:0">Quel capteur, sur quelle borne ?</h3><table><thead><tr><th>Capteur</th><th>LOGO!</th><th>S7-1200</th></tr></thead>${l([["Bouton, fin de course", "entre L+ et I1", "entre 24 V et I0.0"], ["Inductif, capacitif ou optique, PNP 3 fils", "marron L+, bleu M, noir I3", "marron 24 V, bleu 0 V, noir I0.2"], ["Sonde 0-10 V", "I7, qui devient AI1", "AI0, adresse %IW64"], ["Sonde 4-20 mA", "module AM2", "module SM 1231"], ["Température Pt100", "module AM2 RTD", "module SM 1231 RTD"]])}</table>`, "PNP : le fil noir envoie du +24 V quand le capteur détecte. NPN : il envoie du 0 V, donc il ne marche pas avec ce câblage.");
+ })()
+};
+
+FIG.programme = {
+ html: (() => {
+  const q = LOG.lire("KM1 = S1 · (S2 + KM1)"), e = { S1: 1, S2: 0, KM1: 0 };
+  const ol = a => `<ol class="chemin">${a.map(([b, t]) => `<li><b>${tx(b)}</b>${tx(t)}</li>`).join("")}</ol>`;
+  const ad = [["%", "adresse", 60], ["I", "entrée", 130], ["0", "octet n° 0", 200], [".", "", 250], ["2", "bit n° 2", 300]];
+  return fig(`<div class="puces"><button type="button" id="cs2" aria-pressed="false">Appuyer sur S2 (marche)</button><button type="button" id="cs1" aria-pressed="false">Appuyer sur S1 (arrêt)</button></div>
+   <ol class="flow" id="cyc"><li><b>Bornes d’entrée</b><span id="c0"></span></li><li><b>1. Lire</b><span id="c1"></span></li><li><b>2. Calculer</b><span id="c2"></span></li><li><b>3. Écrire</b><span id="c3"></span></li><li><b>Contacteur KM1</b><span id="c4"></span></li></ol>
+   <p class="say" id="cm" role="status" style="margin-top:18px"></p><div class="puces"><button type="button" id="cn">Étape suivante</button><button type="button" id="ca" aria-pressed="false">Faire tourner</button></div>`, "L'automate répète ce tour sans arrêt, en quelques millisecondes. Essaie : appuie sur S2 juste après « Lire ». L'automate ne le voit qu'au tour suivant.")
+   + fig(`<div class="duo"><div>${svg(360, 130, "Lire l'adresse %I0.2 : entrée, octet 0, bit 2", ad.map(([c, l, x]) => `<text x="${x}" y="62" text-anchor="middle" class="b" style="font-size:52px">${c}</text>` + (l ? P(`M${x} 76V90`, "wp") + T(x, 110, l, "s") : "")).join(""))}</div><table><thead><tr><th></th><th>LOGO!</th><th>S7-1200</th></tr></thead><tbody>${[["Entrée", "I1, I2…", "%I0.0 à %I1.5"], ["Sortie", "Q1, Q2…", "%Q0.0 à %Q1.1"], ["Mémoire", "M1, M2…", "%M0.0…"], ["Analogique", "AI1 : 0 à 1 000", "%IW64 : 0 à 27 648"]].map(r => `<tr>${r.map((c, i) => `<td>${i ? tx(c) : `<b>${c}</b>`}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`, "Les bits vont de 0 à 7. Après %I0.7, on passe donc à %I1.0 : %I0.8 n'existe pas.")
+   + fig(`<div class="duo top"><div><h3 style="margin-top:0">CONT : des contacts</h3>${LOG.contacts(q, e)}</div><div><h3 style="margin-top:0">LOG : des blocs</h3>${LOG.blocs(q, e)}</div></div><h3>SCL : du texte</h3><pre class="src">"KM1" := "S1_arret" AND ("S2_marche" OR "KM1");</pre>`, "Le même auto-maintien dans trois langages. En CONT, le courant va de gauche à droite. Sur un LOGO!, tu dessines en LOG ou en CONT.")
+   + fig(`<div class="duo top"><div><h3 style="margin-top:0">Les chemins dans TIA Portal</h3>${ol([["Créer un projet", "Donne un nom simple."], ["Ajouter un appareil", "Contrôleurs > SIMATIC S7-1200 > CPU, puis la référence exacte gravée sur la tienne."], ["CPU > Propriétés > Adresses Ethernet", "Par exemple 192.168.0.1, masque 255.255.255.0."], ["Variables API > Table de variables", "Donne un nom à chaque adresse : S1_arret = %I0.0."], ["Blocs de programme > Main [OB1]", "Dessine ton programme, un réseau par idée."], ["Clic droit sur la CPU > Compiler", "Zéro erreur, sinon le chargement est refusé."], ["Charger dans l'appareil", "Choisis la carte Ethernet du PC, puis ton automate."], ["Visualiser (les lunettes)", "En vert, la condition est vraie. En bleu, elle est fausse."]])}</div>
+    <div><h3 style="margin-top:0">Les chemins dans LOGO!Soft Comfort</h3>${ol([["Créer un nouveau schéma", "Menu Fichier. Choisis LOG (blocs) ou CONT (contacts)."], ["Choisir le matériel", "Menu Outils. Prends le même LOGO! que le tien."], ["Glisser les blocs", "I1, I2, puis ≥1, puis &, puis Q1. Relie-les avec l'outil de connexion."], ["Simuler", "Menu Outils. Teste sur le PC, même sans LOGO! branché."], ["Régler l'adresse IP", "Le PC et le LOGO! doivent être sur le même réseau : 192.168.0.x par exemple."], ["Transférer du PC vers le LOGO!", "Menu Outils > Transfert. Le LOGO! est en STOP pour recevoir le programme. Remets-le en RUN après."], ["Tester en ligne", "Menu Outils. Regarde les vrais états des entrées et des sorties."]])}</div></div>`, "Le nom exact des menus change selon la version et la langue du logiciel. Suis surtout l'ordre des étapes.")
+   + fig(steps([["Logique", "ET, OU, NON, auto-maintien."], ["Temps et comptage", "Bloc TON (retard), compteurs, mise à 1 et mise à 0."], ["Cycle", "Un GRAFCET : une mémoire par étape."], ["Mesure", "Lire une sonde, comparer à un seuil, convertir en °C."], ["Programme rangé", "Des blocs FC et FB appelés par OB1, plus un écran."]]), "Les niveaux de programmation, du plus simple au plus dur. Sois à l'aise sur les deux premiers avant de passer aux suivants.");
+ })(),
+ go() {
+  const s = { s1: 0, s2: 0, i0: 1, i1: 0, q: 0, km: 0, ph: 0 }; let h = 0;
+  const M = ["Prêt. Au repos, I0.0 vaut déjà 1, car S1 est un contact NC.", "Lire : l'automate copie les bornes dans sa mémoire. Il ne les regarde plus jusqu'au prochain tour.", "Calculer : il exécute le programme avec les valeurs copiées.", "Écrire : il envoie le résultat sur la sortie."];
+  const vue = () => {
+   const r = (i, x) => { el("c" + i).innerHTML = tx(x); };
+   r(0, `I0.0 = ${1 - s.s1}<br>I0.1 = ${s.s2}`); r(1, `Mémoire : I0.0 = ${s.i0}, I0.1 = ${s.i1}`); r(2, `Q0.0 = I0.0 · (I0.1 + Q0.0) = ${s.q}`); r(3, `Borne Q0.0 = ${s.km}`); r(4, s.km ? "collé, le moteur tourne" : "au repos, moteur arrêté");
+   [...el("cyc").children].forEach((l, i) => l.classList.toggle("act", i === s.ph && i > 0 && i < 4 || i === 4 && !!s.km));
+   el("cm").innerHTML = tx(M[s.ph]);
+  };
+  const pas = () => { s.ph = s.ph % 3 + 1; if (s.ph === 1) { s.i0 = 1 - s.s1; s.i1 = s.s2; } else if (s.ph === 2) s.q = s.i0 & (s.i1 | s.q); else s.km = s.q; vue(); };
+  const bt = (id, k) => { const b = el(id); b.onclick = () => { s[k] = 1 - s[k]; b.setAttribute("aria-pressed", !!s[k]); b.textContent = (s[k] ? "Relâcher" : "Appuyer sur") + (k === "s1" ? " S1 (arrêt)" : " S2 (marche)"); vue(); }; };
+  bt("cs1", "s1"); bt("cs2", "s2"); el("cn").onclick = pas;
+  el("ca").onclick = () => { if (h) { clearInterval(h); h = 0; } else h = setInterval(() => { if (el("cyc")) pas(); else clearInterval(h); }, 900); el("ca").setAttribute("aria-pressed", !!h); el("ca").textContent = h ? "Arrêter" : "Faire tourner"; };
+  vue();
+ }
+};
